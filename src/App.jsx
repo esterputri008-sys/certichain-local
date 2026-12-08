@@ -1,4 +1,4 @@
-
+﻿
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 
@@ -46,15 +46,49 @@ const shopPhotos = [
   { title: 'Dokumentasi Toko', photo: '/images/01_Foto_Toko/Toko_beras.jpg' },
 ];
 
-const defaultBusinesses = [
-  {
-    id: 'BUSINESS-AGENT-001',
-    name: 'Agen Beras Dua Saudara',
-    type: 'Agen / Pedagang Beras',
-    address: 'Jl. Dempel Kidul Raya No.35, Semarang',
-    contact: 'Belum diisi',
-  },
+// ==========================================
+// MASTER DATA DROPDOWN
+// ==========================================
+
+const MASTER_ORIGINS = [
+  'Semarang',
+  'Surabaya',
+  'Pekalongan',
+  'Jakarta',
+  'Yogyakarta',
 ];
+
+const MASTER_PRICES = Array.from(
+  { length: 16 },
+  (_, index) => (15000 + index * 1000).toString()
+);
+
+// Nama orang yang melakukan pengamatan/pemeriksaan.
+const MASTER_OBSERVERS = [
+  'Laila',
+  'Ester',
+  'Arif',
+  'Dina',
+];
+
+// Nama indikator pengamatan beras.
+const MASTER_INDICATORS = [
+  'Keutuhan butir beras',
+  'Warna beras',
+  'Tekstur beras',
+  'Aroma beras',
+  'Kondisi penyimpanan',
+];
+
+const MASTER_BUSINESSES = [
+  'Agen Beras Dua Saudara',
+  'Penggilingan Padi Sumber Rejeki',
+  'Toko Beras Mitra Pangan',
+];
+
+const defaultBusinesses = [];
+
+const AGEN_ADDRESS = 'Jl. Dempel Kidul Raya No. 35, Semarang';
 
 const formatPrice = (value) =>
   'Rp' + Number(value || 0).toLocaleString('id-ID');
@@ -96,6 +130,20 @@ async function createSHA256(data) {
     .join('');
 }
 
+// Hash berdasarkan isi file, bukan nama file.
+async function createFileSHA256(file) {
+  if (!window.crypto?.subtle) {
+    throw new Error('SHA-256 membutuhkan localhost atau HTTPS.');
+  }
+
+  const buffer = await file.arrayBuffer();
+  const digest = await window.crypto.subtle.digest('SHA-256', buffer);
+
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 function usePersistentState(key, initialValue) {
   const [value, setValue] = useState(() => {
     try {
@@ -117,19 +165,6 @@ function usePersistentState(key, initialValue) {
   }, [key, value]);
 
   return [value, setValue];
-}
-
-// Menambahkan ID pada catatan lama yang belum memiliki ID.
-function migrateIds(items, prefix) {
-  let changed = false;
-
-  const migrated = items.map((item) => {
-    if (item.id) return item;
-    changed = true;
-    return { ...item, id: makeId(prefix) };
-  });
-
-  return changed ? migrated : items;
 }
 
 // ==========================================
@@ -178,19 +213,6 @@ function PhotoCard({ title, photo }) {
   );
 }
 
-function ActionButtons({ onEdit, onDelete }) {
-  return (
-    <div className="cc-actions">
-      <button type="button" className="cc-secondary-button" onClick={onEdit}>
-        Edit
-      </button>
-      <button type="button" className="cc-secondary-button" onClick={onDelete}>
-        Hapus
-      </button>
-    </div>
-  );
-}
-
 // ==========================================
 // APLIKASI
 // ==========================================
@@ -198,7 +220,7 @@ function ActionButtons({ onEdit, onDelete }) {
 export default function App() {
   const [activeMenu, setActiveMenu] = useState('Dashboard');
 
-  const [rices, setRices] = usePersistentState('certichain-rices', initialRice);
+  const [rices] = usePersistentState('certichain-rices', initialRice);
   const [products, setProducts] = usePersistentState('certichain-products', []);
   const [knowledge, setKnowledge] = usePersistentState('certichain-knowledge', initialKnowledge);
   const [validations, setValidations] = usePersistentState('certichain-validations', []);
@@ -206,45 +228,63 @@ export default function App() {
   const [documents, setDocuments] = usePersistentState('certichain-documents', []);
   const [businesses, setBusinesses] = usePersistentState('certichain-businesses', defaultBusinesses);
 
+  // Hapus hanya entri lama yang keliru memakai "Laila"
+  // sebagai nama indikator. Entri lainnya tetap dipertahankan.
+  useEffect(() => {
+    setKnowledge((current) => {
+      const filtered = current.filter(
+        (item) => item.indicator?.trim().toLowerCase() !== 'laila'
+      );
+
+      return filtered.length === current.length ? current : filtered;
+    });
+  }, [setKnowledge]);
+
   const [registration, setRegistration] = useState({
-    name: '', variety: '', origin: '', supplier: '',
-    date: getLocalDate(), quantity: '', buyPrice: '', sellPrice: '', note: '',
+    name: '',
+    variety: '',
+    origin: '',
+    supplier: '',
+    date: getLocalDate(),
+    quantity: '',
+    buyPrice: '',
+    sellPrice: '',
+    note: '',
   });
 
   const [knowledgeForm, setKnowledgeForm] = useState({
-    indicator: '', description: '', method: 'Pengamatan visual',
+    observer: '',
+    indicator: '',
+    description: '',
+    method: 'Pengamatan visual',
   });
 
   const [communityForm, setCommunityForm] = useState({
-    productId: '', validator: '',
-    result: 'Menunggu pemeriksaan', note: '',
+    productId: '',
+    validator: '',
+    result: 'Menunggu pemeriksaan',
+    note: '',
   });
 
   const [businessForm, setBusinessForm] = useState({
-    name: '', type: 'Produsen', address: '', contact: '',
+    name: '',
+    type: 'Produsen',
+    address: '',
+    contact: '',
   });
 
   const [consumerCode, setConsumerCode] = useState('');
   const [consumerResult, setConsumerResult] = useState(null);
   const [aiFile, setAiFile] = useState('');
   const [aiResult, setAiResult] = useState('');
+  const [aiSelectedFile, setAiSelectedFile] = useState(null);
+  const [registrationFile, setRegistrationFile] = useState(null);
   const [documentTitle, setDocumentTitle] = useState('');
   const [documentType, setDocumentType] = useState('Foto wawancara');
 
   const [qrCodes, setQrCodes] = useState({});
   const [integrityChecks, setIntegrityChecks] = useState({});
   const [checkingHash, setCheckingHash] = useState('');
-
-  // Form edit menggunakan ID dan data sementara.
-  const [editing, setEditing] = useState(null);
-
-  // Migrasi ID untuk data lama tanpa mengubah ID batch produk.
-  useEffect(() => {
-    setKnowledge((current) => migrateIds(current, 'KNOW'));
-    setValidations((current) => migrateIds(current, 'VAL'));
-    setDocuments((current) => migrateIds(current, 'DOC'));
-    setBusinesses((current) => migrateIds(current, 'BUS'));
-  }, [setKnowledge, setValidations, setDocuments, setBusinesses]);
 
   // QR Code otomatis untuk setiap batch.
   useEffect(() => {
@@ -273,7 +313,9 @@ export default function App() {
     }
 
     generateQRCodes();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [products]);
 
   // Buka data batch jika URL memiliki parameter ?batch=
@@ -293,53 +335,10 @@ export default function App() {
   }, [products]);
 
   // ==========================================
-  // FUNGSI UMUM CRUD
+  // REGISTRASI PRODUK
   // ==========================================
 
-  function confirmDelete(label) {
-    return window.confirm(`Yakin ingin menghapus ${label}? Tindakan ini tidak dapat dibatalkan.`);
-  }
-
-  function updateItem(setter, id, updatedData) {
-    setter((current) =>
-      current.map((item) => item.id === id ? { ...item, ...updatedData } : item)
-    );
-    setEditing(null);
-  }
-
-  // ==========================================
-  // PRODUK BERAS DAN HARGA
-  // ==========================================
-
-  function updatePrice(index) {
-    const rice = rices[index];
-    if (!rice) return;
-
-    const value = window.prompt(
-      `Masukkan harga baru per kg untuk ${rice.name}:`,
-      String(rice.price)
-    );
-
-    if (value === null) return;
-
-    const normalized = value.replace(/[^0-9]/g, '');
-    const price = Number(normalized);
-
-    if (!normalized || !Number.isSafeInteger(price) || price <= 0) {
-      window.alert('Masukkan harga berupa angka lebih dari 0.');
-      return;
-    }
-
-    setRices((current) =>
-      current.map((item, i) => i === index ? { ...item, price } : item)
-    );
-  }
-
-  // ==========================================
-  // CRUD REGISTRASI PRODUK
-  // ==========================================
-
-  function registerProduct(event) {
+  async function registerProduct(event) {
     event.preventDefault();
 
     const name = registration.name.trim();
@@ -347,7 +346,19 @@ export default function App() {
     const buyPrice = registration.buyPrice === '' ? '' : Number(registration.buyPrice);
     const sellPrice = registration.sellPrice === '' ? '' : Number(registration.sellPrice);
 
-    if (!name) return window.alert('Nama produk wajib diisi.');
+    if (!name) return window.alert('Nama produk wajib dipilih.');
+    if (!registration.origin) return window.alert('Asal daerah wajib dipilih.');
+    if (!registration.supplier) return window.alert('Nama usaha/pemasok wajib dipilih.');
+    if (!buyPrice) return window.alert('Harga beli wajib dipilih.');
+    if (!sellPrice) return window.alert('Harga jual wajib dipilih.');
+
+    if (!registrationFile) {
+      return window.alert('Foto sampel wajib diunggah untuk registrasi.');
+    }
+
+    if (!registrationFile.type.startsWith('image/')) {
+      return window.alert('File yang diunggah harus berupa gambar.');
+    }
 
     if (quantity !== '' && (!Number.isFinite(quantity) || quantity <= 0)) {
       return window.alert('Berat harus lebih dari 0.');
@@ -361,122 +372,126 @@ export default function App() {
       return window.alert('Harga jual tidak valid.');
     }
 
-    const product = {
-      ...registration,
-      name,
-      variety: registration.variety.trim(),
-      origin: registration.origin.trim(),
-      supplier: registration.supplier.trim(),
-      quantity,
-      buyPrice,
-      sellPrice,
-      note: registration.note.trim(),
-      id: makeId(),
-      status: 'Terdaftar',
-      createdAt: new Date().toLocaleString('id-ID'),
-    };
+    try {
+      const imageHash = await createFileSHA256(registrationFile);
 
-    setProducts((current) => [product, ...current]);
+      const duplicateImage = products.some(
+        (item) => item.imageHash === imageHash
+      );
 
-    setRegistration({
-      name: '', variety: '', origin: '', supplier: '',
-      date: getLocalDate(), quantity: '', buyPrice: '', sellPrice: '', note: '',
-    });
+      if (duplicateImage) {
+        return window.alert(
+          'Foto ini sudah terdaftar pada batch lain. Gunakan foto sampel yang berbeda.'
+        );
+      }
 
-    window.alert('Produk berhasil didaftarkan.');
-  }
+      const product = {
+        ...registration,
+        name,
+        variety: registration.variety.trim(),
+        origin: registration.origin.trim(),
+        supplier: registration.supplier.trim(),
+        quantity,
+        buyPrice,
+        sellPrice,
+        note: registration.note.trim(),
+        id: makeId(),
+        status: 'Terdaftar',
+        createdAt: new Date().toLocaleString('id-ID'),
+        imageHash,
+        imageName: registrationFile.name,
+      };
 
-  function editProduct(product) {
-    setEditing({ type: 'product', id: product.id, data: { ...product } });
-  }
+      await createBlockchainRecord(product);
+      setProducts((current) => [product, ...current]);
 
-  function saveProductEdit(event) {
-    event.preventDefault();
-    const data = editing.data;
+      setRegistration({
+        name: '',
+        variety: '',
+        origin: '',
+        supplier: '',
+        date: getLocalDate(),
+        quantity: '',
+        buyPrice: '',
+        sellPrice: '',
+        note: '',
+      });
 
-    if (!data.name.trim()) return window.alert('Nama produk wajib diisi.');
+      setRegistrationFile(null);
 
-    setProducts((current) =>
-      current.map((item) =>
-        item.id === editing.id
-          ? { ...data, name: data.name.trim() }
-          : item
-      )
-    );
+      const fileInput = document.getElementById('registration-image');
+      if (fileInput) fileInput.value = '';
 
-    setEditing(null);
-    window.alert('Data batch berhasil diperbarui.');
-  }
-
-  function deleteProduct(product) {
-    if (!confirmDelete(`batch ${product.id}`)) return;
-
-    setProducts((current) => current.filter((item) => item.id !== product.id));
-    setConsumerResult((current) =>
-      current?.id === product.id ? false : current
-    );
-
-    window.alert('Batch produk berhasil dihapus. Snapshot registry lama tetap disimpan sebagai riwayat.');
+      window.alert('Produk dan hash foto berhasil didaftarkan.');
+    } catch (error) {
+      window.alert(error.message || 'Gagal mendaftarkan produk dan membuat hash.');
+    }
   }
 
   // ==========================================
-  // CRUD PENGETAHUAN LOKAL
+  // PENGETAHUAN LOKAL
   // ==========================================
 
   function addKnowledge(event) {
     event.preventDefault();
 
+    const observer = knowledgeForm.observer.trim();
     const indicator = knowledgeForm.indicator.trim();
     const description = knowledgeForm.description.trim();
 
-    if (!indicator || !description) {
-      return window.alert('Indikator dan deskripsi wajib diisi.');
+    if (!observer || !indicator || !description) {
+      return window.alert('Nama pengamat, indikator, dan deskripsi wajib diisi.');
     }
 
     const duplicate = knowledge.some(
-      (item) => item.indicator.toLowerCase() === indicator.toLowerCase()
+      (item) =>
+        item.indicator?.toLowerCase() === indicator.toLowerCase() &&
+        item.observer?.toLowerCase() === observer.toLowerCase()
     );
 
-    if (duplicate) return window.alert('Indikator tersebut sudah ada.');
+    if (duplicate) {
+      return window.alert(
+        'Pengamat tersebut sudah memiliki catatan untuk indikator ini.'
+      );
+    }
 
     setKnowledge((current) => [
       ...current,
-      { ...knowledgeForm, indicator, description, id: makeId('KNOW') },
+      {
+        ...knowledgeForm,
+        observer,
+        indicator,
+        description,
+        id: makeId('KNOW'),
+      },
     ]);
 
     setKnowledgeForm({
-      indicator: '', description: '', method: 'Pengamatan visual',
+      observer: '',
+      indicator: '',
+      description: '',
+      method: 'Pengamatan visual',
     });
   }
 
-  function editKnowledge(item) {
-    setEditing({ type: 'knowledge', id: item.id, data: { ...item } });
-  }
-
-  function saveKnowledgeEdit(event) {
-    event.preventDefault();
-    if (!editing.data.indicator.trim() || !editing.data.description.trim()) {
-      return window.alert('Indikator dan deskripsi wajib diisi.');
-    }
-
-    updateItem(setKnowledge, editing.id, editing.data);
-  }
-
-  function deleteKnowledge(item) {
-    if (!confirmDelete(`indikator ${item.indicator}`)) return;
-    setKnowledge((current) => current.filter((x) => x.id !== item.id));
-  }
-
   // ==========================================
-  // CRUD VERIFIKASI KOMUNITAS
+  // VERIFIKASI KOMUNITAS
   // ==========================================
 
   function addValidation(event) {
     event.preventDefault();
 
-    const product = products.find((item) => item.id === communityForm.productId);
-    if (!product) return window.alert('Pilih produk terlebih dahulu.');
-    if (!communityForm.validator.trim()) return window.alert('Nama pemeriksa wajib diisi.');
+    const product = products.find(
+      (item) => item.id === communityForm.productId
+    );
+
+    if (!product) {
+      return window.alert('Pilih produk terlebih dahulu.');
+    }
+
+    if (!communityForm.validator.trim()) {
+      return window.alert('Nama pemeriksa wajib diisi.');
+    }
 
     setValidations((current) => [{
       ...communityForm,
@@ -488,36 +503,15 @@ export default function App() {
     }, ...current]);
 
     setCommunityForm({
-      productId: '', validator: '',
-      result: 'Menunggu pemeriksaan', note: '',
+      productId: '',
+      validator: '',
+      result: 'Menunggu pemeriksaan',
+      note: '',
     });
-  }
-
-  function editValidation(item) {
-    setEditing({ type: 'validation', id: item.id, data: { ...item } });
-  }
-
-  function saveValidationEdit(event) {
-    event.preventDefault();
-
-    const product = products.find((p) => p.id === editing.data.productId);
-    if (!product) return window.alert('Produk yang dipilih tidak ditemukan.');
-    if (!editing.data.validator.trim()) return window.alert('Nama pemeriksa wajib diisi.');
-
-    updateItem(setValidations, editing.id, {
-      ...editing.data,
-      productName: product.name,
-      validator: editing.data.validator.trim(),
-    });
-  }
-
-  function deleteValidation(item) {
-    if (!confirmDelete('catatan verifikasi komunitas')) return;
-    setValidations((current) => current.filter((x) => x.id !== item.id));
   }
 
   // ==========================================
-  // CRUD PRODUSEN / UMKM
+  // PRODUSEN / UMKM
   // ==========================================
 
   function addBusiness(event) {
@@ -526,14 +520,18 @@ export default function App() {
     const name = businessForm.name.trim();
     const address = businessForm.address.trim();
 
-    if (!name) return window.alert('Nama usaha wajib diisi.');
+    if (!name) {
+      return window.alert('Nama usaha wajib dipilih.');
+    }
 
     const duplicate = businesses.some((item) =>
       item.name.trim().toLowerCase() === name.toLowerCase() &&
       item.address.trim().toLowerCase() === address.toLowerCase()
     );
 
-    if (duplicate) return window.alert('Usaha dengan nama dan alamat tersebut sudah terdaftar.');
+    if (duplicate) {
+      return window.alert('Usaha dengan nama dan alamat tersebut sudah terdaftar.');
+    }
 
     setBusinesses((current) => [...current, {
       ...businessForm,
@@ -543,44 +541,26 @@ export default function App() {
       contact: businessForm.contact.trim(),
     }]);
 
-    setBusinessForm({ name: '', type: 'Produsen', address: '', contact: '' });
-  }
-
-  function editBusiness(item) {
-    setEditing({ type: 'business', id: item.id, data: { ...item } });
-  }
-
-  function saveBusinessEdit(event) {
-    event.preventDefault();
-
-    if (!editing.data.name.trim()) return window.alert('Nama usaha wajib diisi.');
-
-    updateItem(setBusinesses, editing.id, {
-      ...editing.data,
-      name: editing.data.name.trim(),
-      address: editing.data.address.trim(),
-      contact: editing.data.contact.trim(),
+    setBusinessForm({
+      name: '',
+      type: 'Produsen',
+      address: '',
+      contact: '',
     });
   }
 
-  function deleteBusiness(item) {
-    if (item.name === 'Agen Beras Dua Saudara') {
-      return window.alert('Data utama Agen Beras Dua Saudara dilindungi agar tidak terhapus.');
-    }
-
-    if (!confirmDelete(`usaha ${item.name}`)) return;
-    setBusinesses((current) => current.filter((x) => x.id !== item.id));
-  }
-
   // ==========================================
-  // CRUD DOKUMENTASI
+  // DOKUMENTASI PENELITIAN
   // ==========================================
 
   function addDocument(event) {
     event.preventDefault();
 
     const title = documentTitle.trim();
-    if (!title) return window.alert('Nama dokumentasi wajib diisi.');
+
+    if (!title) {
+      return window.alert('Nama dokumentasi wajib diisi.');
+    }
 
     setDocuments((current) => [{
       id: makeId('DOC'),
@@ -592,36 +572,40 @@ export default function App() {
     setDocumentTitle('');
   }
 
-  function editDocument(item) {
-    setEditing({ type: 'document', id: item.id, data: { ...item } });
-  }
-
-  function saveDocumentEdit(event) {
-    event.preventDefault();
-    if (!editing.data.title.trim()) return window.alert('Judul dokumentasi wajib diisi.');
-
-    updateItem(setDocuments, editing.id, {
-      ...editing.data,
-      title: editing.data.title.trim(),
-    });
-  }
-
-  function deleteDocument(item) {
-    if (!confirmDelete(`dokumentasi ${item.title}`)) return;
-    setDocuments((current) => current.filter((x) => x.id !== item.id));
-  }
-
   // ==========================================
-  // AI SIMULASI
+  // PEMERIKSAAN FOTO BERDASARKAN HASH
   // ==========================================
 
-  function runAI() {
-    if (!aiFile) return window.alert('Pilih foto sampel terlebih dahulu.');
+  async function runAI() {
+    if (!aiSelectedFile) {
+      return window.alert('Pilih foto sampel terlebih dahulu.');
+    }
 
-    setAiResult(
-      `Simulasi pemeriksaan dibuat untuk file ${aiFile}. ` +
-      'AI terlatih belum diaktifkan. Hasil ini bukan bukti keaslian atau asal beras.'
-    );
+    if (!aiSelectedFile.type.startsWith('image/')) {
+      return window.alert('File yang dipilih harus berupa gambar.');
+    }
+
+    try {
+      const uploadedHash = await createFileSHA256(aiSelectedFile);
+
+      const matchedProduct = products.find(
+        (product) =>
+          product.imageHash && product.imageHash === uploadedHash
+      );
+
+      if (!matchedProduct) {
+        setAiResult(
+          `DITOLAK. Foto "${aiSelectedFile.name}" tidak cocok dengan foto yang pernah didaftarkan. Nama file yang sama tidak dianggap sebagai bukti keaslian.`
+        );
+        return;
+      }
+
+      setAiResult(
+        `TERVERIFIKASI. Isi file foto cocok dengan foto yang didaftarkan pada batch "${matchedProduct.name}" dengan ID ${matchedProduct.id}. Pemeriksaan ini menggunakan hash SHA-256, bukan analisis AI visual.`
+      );
+    } catch (error) {
+      window.alert(error.message || 'Gagal memeriksa foto.');
+    }
   }
 
   // ==========================================
@@ -629,32 +613,30 @@ export default function App() {
   // ==========================================
 
   async function createBlockchainRecord(product) {
-    try {
-      const snapshot = JSON.parse(JSON.stringify(product));
-      const hash = await createSHA256(snapshot);
+    const snapshot = JSON.parse(JSON.stringify(product));
+    const hash = await createSHA256(snapshot);
 
-      const record = {
-        id: makeId('TX'),
-        product: product.name,
-        productId: product.id,
-        date: new Date().toLocaleString('id-ID'),
-        snapshot,
-        hash,
-        status: 'Hash SHA-256 tercatat',
-      };
+    const record = {
+      id: makeId('TX'),
+      product: product.name,
+      productId: product.id,
+      date: new Date().toLocaleString('id-ID'),
+      snapshot,
+      hash,
+      status: 'Hash SHA-256 tercatat',
+    };
 
-      setBlockchain((current) => [record, ...current]);
-      window.alert('Snapshot dan hash SHA-256 berhasil disimpan.');
-    } catch (error) {
-      window.alert(error.message || 'Gagal membuat hash.');
-    }
+    setBlockchain((current) => [record, ...current]);
+    return record;
   }
 
   async function verifyIntegrity(record) {
     setCheckingHash(record.id);
 
     try {
-      const currentProduct = products.find((p) => p.id === record.productId);
+      const currentProduct = products.find(
+        (product) => product.id === record.productId
+      );
 
       if (!currentProduct) {
         setIntegrityChecks((current) => ({
@@ -668,9 +650,10 @@ export default function App() {
 
       setIntegrityChecks((current) => ({
         ...current,
-        [record.id]: currentHash === record.hash
-          ? 'Data sesuai snapshot'
-          : 'Data berubah setelah snapshot',
+        [record.id]:
+          currentHash === record.hash
+            ? 'Data sesuai snapshot'
+            : 'Data berubah setelah snapshot',
       }));
     } catch (error) {
       window.alert(error.message || 'Gagal memeriksa integritas.');
@@ -699,165 +682,6 @@ export default function App() {
   }
 
   // ==========================================
-  // FORM EDIT DATA
-  // ==========================================
-
-  function renderEditForm() {
-    if (!editing) return null;
-
-    const data = editing.data;
-    const setData = (field, value) =>
-      setEditing((current) => ({
-        ...current,
-        data: { ...current.data, [field]: value },
-      }));
-
-    let submit;
-    let title;
-
-    if (editing.type === 'product') {
-      title = 'Edit Batch Produk';
-      submit = saveProductEdit;
-    } else if (editing.type === 'knowledge') {
-      title = 'Edit Pengetahuan Lokal';
-      submit = saveKnowledgeEdit;
-    } else if (editing.type === 'validation') {
-      title = 'Edit Verifikasi Komunitas';
-      submit = saveValidationEdit;
-    } else if (editing.type === 'business') {
-      title = 'Edit Data Usaha';
-      submit = saveBusinessEdit;
-    } else {
-      title = 'Edit Dokumentasi';
-      submit = saveDocumentEdit;
-    }
-
-    return (
-      <Panel title={title} description="Simpan perubahan atau batalkan pengeditan.">
-        <form className="cc-form" onSubmit={submit}>
-          {editing.type === 'product' && (
-            <>
-              <div className="cc-form-grid">
-                {[
-                  ['name', 'Nama Produk'],
-                  ['variety', 'Jenis / Varietas'],
-                  ['origin', 'Asal Daerah'],
-                  ['supplier', 'Pemasok'],
-                  ['date', 'Tanggal Penerimaan'],
-                  ['quantity', 'Berat (kg)'],
-                  ['buyPrice', 'Harga Beli'],
-                  ['sellPrice', 'Harga Jual'],
-                ].map(([key, label]) => (
-                  <Field key={key} label={label}>
-                    <input
-                      type={key === 'date' ? 'date' : ['quantity', 'buyPrice', 'sellPrice'].includes(key) ? 'number' : 'text'}
-                      value={data[key] ?? ''}
-                      onChange={(e) => setData(key, e.target.value)}
-                    />
-                  </Field>
-                ))}
-              </div>
-              <Field label="Catatan">
-                <textarea rows="3" value={data.note || ''} onChange={(e) => setData('note', e.target.value)} />
-              </Field>
-            </>
-          )}
-
-          {editing.type === 'knowledge' && (
-            <>
-              <Field label="Nama Indikator">
-                <input value={data.indicator} onChange={(e) => setData('indicator', e.target.value)} required />
-              </Field>
-              <Field label="Deskripsi">
-                <textarea rows="3" value={data.description} onChange={(e) => setData('description', e.target.value)} required />
-              </Field>
-              <Field label="Metode">
-                <select value={data.method} onChange={(e) => setData('method', e.target.value)}>
-                  <option>Pengamatan visual</option>
-                  <option>Pengamatan langsung</option>
-                  <option>Pengamatan inderawi</option>
-                  <option>Pemeriksaan kondisi</option>
-                  <option>Dokumen pendukung</option>
-                  <option>Uji laboratorium</option>
-                </select>
-              </Field>
-            </>
-          )}
-
-          {editing.type === 'validation' && (
-            <>
-              <Field label="Produk">
-                <select value={data.productId} onChange={(e) => setData('productId', e.target.value)}>
-                  {products.map((p) => <option key={p.id} value={p.id}>{p.name} — {p.id}</option>)}
-                </select>
-              </Field>
-              <Field label="Nama Pemeriksa">
-                <input value={data.validator} onChange={(e) => setData('validator', e.target.value)} required />
-              </Field>
-              <Field label="Hasil Penilaian">
-                <select value={data.result} onChange={(e) => setData('result', e.target.value)}>
-                  <option>Menunggu pemeriksaan</option>
-                  <option>Sesuai pengamatan komunitas</option>
-                  <option>Perlu pemeriksaan lanjutan</option>
-                  <option>Tidak sesuai pengamatan</option>
-                </select>
-              </Field>
-              <Field label="Catatan">
-                <textarea rows="3" value={data.note || ''} onChange={(e) => setData('note', e.target.value)} />
-              </Field>
-            </>
-          )}
-
-          {editing.type === 'business' && (
-            <>
-              <Field label="Nama Usaha">
-                <input value={data.name} onChange={(e) => setData('name', e.target.value)} required />
-              </Field>
-              <Field label="Jenis Usaha">
-                <select value={data.type} onChange={(e) => setData('type', e.target.value)}>
-                  <option>Produsen</option>
-                  <option>Pabrik Penggilingan</option>
-                  <option>Pemasok</option>
-                  <option>Agen / Pedagang Beras</option>
-                  <option>UMKM</option>
-                </select>
-              </Field>
-              <Field label="Alamat">
-                <input value={data.address || ''} onChange={(e) => setData('address', e.target.value)} />
-              </Field>
-              <Field label="Kontak">
-                <input value={data.contact || ''} onChange={(e) => setData('contact', e.target.value)} />
-              </Field>
-            </>
-          )}
-
-          {editing.type === 'document' && (
-            <>
-              <Field label="Nama Dokumentasi">
-                <input value={data.title} onChange={(e) => setData('title', e.target.value)} required />
-              </Field>
-              <Field label="Jenis Dokumentasi">
-                <select value={data.type} onChange={(e) => setData('type', e.target.value)}>
-                  <option>Foto wawancara</option>
-                  <option>Foto toko</option>
-                  <option>Foto sampel beras</option>
-                  <option>Catatan penelitian</option>
-                  <option>Dokumen pendukung</option>
-                </select>
-              </Field>
-            </>
-          )}
-
-          <div className="cc-actions">
-            <button className="cc-primary-button" type="submit">Simpan Perubahan</button>
-            <button className="cc-secondary-button" type="button" onClick={() => setEditing(null)}>Batal</button>
-          </div>
-        </form>
-      </Panel>
-    );
-  }
-
-  // ==========================================
   // DASHBOARD
   // ==========================================
 
@@ -870,15 +694,30 @@ export default function App() {
         </section>
 
         <section className="stats">
-          <div className="stat-card"><p>Total Varietas Beras</p><h3>{rices.length}</h3></div>
-          <div className="stat-card"><p>Batch Terdaftar</p><h3>{products.length}</h3></div>
-          <div className="stat-card"><p>Validasi Komunitas</p><h3>{validations.length}</h3></div>
-          <div className="stat-card"><p>Catatan Registry</p><h3>{blockchain.length}</h3></div>
+          <div className="stat-card">
+            <p>Total Varietas Beras</p>
+            <h3>{rices.length}</h3>
+          </div>
+          <div className="stat-card">
+            <p>Batch Terdaftar</p>
+            <h3>{products.length}</h3>
+          </div>
+          <div className="stat-card">
+            <p>Validasi Komunitas</p>
+            <h3>{validations.length}</h3>
+          </div>
+          <div className="stat-card">
+            <p>Catatan Registry</p>
+            <h3>{blockchain.length}</h3>
+          </div>
         </section>
 
-        <Panel title="Daftar Produk Beras" description="Harga per kilogram dapat diperbarui oleh Admin.">
+        <Panel
+          title="Daftar Produk Beras"
+          description="Informasi harga dan jenis produk beras."
+        >
           <div className="rice-grid">
-            {rices.map((rice, index) => (
+            {rices.map((rice) => (
               <article className="rice-card" key={rice.name}>
                 <div className="rice-image">
                   <img src={`/images/${rice.photo}`} alt={rice.name} />
@@ -887,7 +726,6 @@ export default function App() {
                 <div className="price">{formatPrice(rice.price)}/kg</div>
                 <div className="muted">{rice.note}</div>
                 <span className="status">Produk terdaftar</span>
-                <button className="edit-price-button" type="button" onClick={() => updatePrice(index)}>Edit Harga</button>
               </article>
             ))}
           </div>
@@ -895,7 +733,9 @@ export default function App() {
 
         <Panel title="Dokumentasi Agen Beras Dua Saudara">
           <div className="rice-grid">
-            {shopPhotos.map((photo) => <PhotoCard key={photo.photo} {...photo} />)}
+            {shopPhotos.map((photo) => (
+              <PhotoCard key={photo.photo} {...photo} />
+            ))}
           </div>
         </Panel>
 
@@ -918,38 +758,186 @@ export default function App() {
   function renderRegistration() {
     return (
       <>
-        <Panel title="Form Registrasi Produk" description="Masukkan data batch beras yang diterima agen.">
+        <Panel
+          title="Form Registrasi Produk"
+          description="Masukkan data batch beras yang diterima agen."
+        >
           <form onSubmit={registerProduct} className="cc-form">
             <div className="cc-form-grid">
-              <Field label="Nama Produk *"><input required value={registration.name} onChange={(e) => setRegistration({ ...registration, name: e.target.value })} /></Field>
-              <Field label="Jenis / Varietas Beras"><input value={registration.variety} onChange={(e) => setRegistration({ ...registration, variety: e.target.value })} /></Field>
-              <Field label="Asal Daerah"><input value={registration.origin} onChange={(e) => setRegistration({ ...registration, origin: e.target.value })} /></Field>
-              <Field label="Pemasok / Pabrik"><input value={registration.supplier} onChange={(e) => setRegistration({ ...registration, supplier: e.target.value })} /></Field>
-              <Field label="Tanggal Penerimaan"><input type="date" value={registration.date} onChange={(e) => setRegistration({ ...registration, date: e.target.value })} /></Field>
-              <Field label="Jumlah / Berat (kg)"><input type="number" min="0" step="any" value={registration.quantity} onChange={(e) => setRegistration({ ...registration, quantity: e.target.value })} /></Field>
-              <Field label="Harga Beli per kg (Rp)"><input type="number" min="0" value={registration.buyPrice} onChange={(e) => setRegistration({ ...registration, buyPrice: e.target.value })} /></Field>
-              <Field label="Harga Jual per kg (Rp)"><input type="number" min="0" value={registration.sellPrice} onChange={(e) => setRegistration({ ...registration, sellPrice: e.target.value })} /></Field>
+              <Field label="Nama Produk *">
+                <select
+                  required
+                  value={registration.name}
+                  onChange={(e) =>
+                    setRegistration({
+                      ...registration,
+                      name: e.target.value,
+                      variety: e.target.value,
+                    })
+                  }
+                >
+                  <option value="">Pilih nama produk dari Dashboard</option>
+                  {rices.map((rice) => (
+                    <option key={rice.name} value={rice.name}>{rice.name}</option>
+                  ))}
+                </select>
+              </Field>
+
+              <Field label="Jenis / Varietas Beras *">
+                <select
+                  required
+                  value={registration.variety}
+                  onChange={(e) =>
+                    setRegistration({ ...registration, variety: e.target.value })
+                  }
+                >
+                  <option value="">Pilih jenis / varietas</option>
+                  {rices.map((rice) => (
+                    <option key={rice.name} value={rice.name}>{rice.name}</option>
+                  ))}
+                </select>
+              </Field>
+
+              <Field label="Asal Daerah *">
+                <select
+                  required
+                  value={registration.origin}
+                  onChange={(e) =>
+                    setRegistration({ ...registration, origin: e.target.value })
+                  }
+                >
+                  <option value="">Pilih asal daerah</option>
+                  {MASTER_ORIGINS.map((origin) => (
+                    <option key={origin} value={origin}>{origin}</option>
+                  ))}
+                </select>
+              </Field>
+
+              <Field label="Nama Usaha / Pemasok *">
+                <select
+                  required
+                  value={registration.supplier}
+                  onChange={(e) =>
+                    setRegistration({ ...registration, supplier: e.target.value })
+                  }
+                >
+                  <option value="">Pilih nama usaha</option>
+                  {MASTER_BUSINESSES.map((business) => (
+                    <option key={business} value={business}>{business}</option>
+                  ))}
+                </select>
+              </Field>
+
+              <Field label="Tanggal Penerimaan">
+                <input
+                  type="date"
+                  value={registration.date}
+                  onChange={(e) =>
+                    setRegistration({ ...registration, date: e.target.value })
+                  }
+                />
+              </Field>
+
+              <Field label="Jumlah / Berat (kg)">
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={registration.quantity}
+                  onChange={(e) =>
+                    setRegistration({ ...registration, quantity: e.target.value })
+                  }
+                />
+              </Field>
+
+              <Field label="Harga Beli per kg (Rp) *">
+                <select
+                  required
+                  value={registration.buyPrice}
+                  onChange={(e) =>
+                    setRegistration({ ...registration, buyPrice: e.target.value })
+                  }
+                >
+                  <option value="">Pilih harga beli</option>
+                  {MASTER_PRICES.map((price) => (
+                    <option key={price} value={price}>{formatPrice(price)}</option>
+                  ))}
+                </select>
+              </Field>
+
+              <Field label="Harga Jual per kg (Rp) *">
+                <select
+                  required
+                  value={registration.sellPrice}
+                  onChange={(e) =>
+                    setRegistration({ ...registration, sellPrice: e.target.value })
+                  }
+                >
+                  <option value="">Pilih harga jual</option>
+                  {MASTER_PRICES.map((price) => (
+                    <option key={price} value={price}>{formatPrice(price)}</option>
+                  ))}
+                </select>
+              </Field>
             </div>
-            <Field label="Catatan Ciri-ciri / Kondisi Beras">
-              <textarea rows="3" value={registration.note} onChange={(e) => setRegistration({ ...registration, note: e.target.value })} />
+
+            <Field label="Foto Sampel Beras *">
+              <input
+                id="registration-image"
+                type="file"
+                accept="image/*"
+                required
+                onChange={(e) =>
+                  setRegistrationFile(e.target.files?.[0] || null)
+                }
+              />
             </Field>
-            <button className="cc-primary-button" type="submit">+ Daftarkan Produk</button>
+
+            {registrationFile && (
+              <p className="muted">
+                Foto dipilih: {registrationFile.name}
+              </p>
+            )}
+
+            <Field label="Catatan Ciri-ciri / Kondisi Beras">
+              <textarea
+                rows="3"
+                value={registration.note}
+                onChange={(e) =>
+                  setRegistration({ ...registration, note: e.target.value })
+                }
+              />
+            </Field>
+
+            <button className="cc-primary-button" type="submit">
+              + Daftarkan Produk
+            </button>
           </form>
         </Panel>
 
-        {renderEditForm()}
-
         <Panel title="Produk yang Sudah Didaftarkan">
-          {products.length === 0 ? <Empty>Belum ada batch produk.</Empty> : (
+          {products.length === 0 ? (
+            <Empty>Belum ada batch produk.</Empty>
+          ) : (
             <div className="cc-table-wrap">
               <table className="cc-table">
-                <thead><tr><th>ID Batch</th><th>Nama Produk</th><th>Asal</th><th>Jumlah</th><th>Status</th><th>Aksi</th></tr></thead>
+                <thead>
+                  <tr>
+                    <th>ID Batch</th>
+                    <th>Nama Produk</th>
+                    <th>Asal</th>
+                    <th>Jumlah</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
                 <tbody>
-                  {products.map((p) => (
-                    <tr key={p.id}>
-                      <td>{p.id}</td><td>{p.name}</td><td>{p.origin || '-'}</td>
-                      <td>{p.quantity || '-'} kg</td><td><span className="status">{p.status}</span></td>
-                      <td><ActionButtons onEdit={() => editProduct(p)} onDelete={() => deleteProduct(p)} /></td>
+                  {products.map((product) => (
+                    <tr key={product.id}>
+                      <td>{product.id}</td>
+                      <td>{product.name}</td>
+                      <td>{product.origin || '-'}</td>
+                      <td>{product.quantity || '-'} kg</td>
+                      <td><span className="status">{product.status}</span></td>
                     </tr>
                   ))}
                 </tbody>
@@ -968,33 +956,78 @@ export default function App() {
   function renderAI() {
     return (
       <>
-        <Panel title="AI Verification" description="Area simulasi pemeriksaan visual sampel beras.">
+        <Panel
+          title="AI Verification"
+          description="Pemeriksaan identitas foto sampel yang sudah didaftarkan."
+        >
           <div className="cc-notice">
-            <strong>Catatan prototype:</strong> Modul ini belum menggunakan model AI terlatih. Hasil simulasi tidak membuktikan varietas, keaslian, maupun asal geografis beras.
+            <strong>Catatan prototype:</strong> Pemeriksaan saat ini menggunakan
+            hash SHA-256 untuk mencocokkan isi file foto dengan foto yang
+            terdaftar. Modul ini belum menggunakan model AI terlatih dan tidak
+            membuktikan varietas, keaslian fisik, maupun asal geografis beras.
           </div>
+
           <div className="cc-form">
             <Field label="Unggah Foto Sampel Beras">
-              <input type="file" accept="image/*" onChange={(e) => { setAiFile(e.target.files?.[0]?.name || ''); setAiResult(''); }} />
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => {
+                  const file = e.target.files?.[0] || null;
+                  setAiSelectedFile(file);
+                  setAiFile(file?.name || '');
+                  setAiResult('');
+                }}
+              />
             </Field>
-            {aiFile && <p className="muted">File dipilih: {aiFile}</p>}
-            <button type="button" className="cc-primary-button" onClick={runAI}>Jalankan Simulasi Pemeriksaan</button>
+
+            {aiFile && (
+              <p className="muted">File dipilih: {aiFile}</p>
+            )}
+
+            <button
+              type="button"
+              className="cc-primary-button"
+              onClick={runAI}
+              disabled={!aiSelectedFile}
+            >
+              Periksa Keaslian Foto
+            </button>
+
             {aiResult && <div className="cc-result">{aiResult}</div>}
           </div>
         </Panel>
 
         <Panel title="Dokumentasi Sampel Penelitian">
           <div className="rice-grid">
-            <PhotoCard title="Nasi Spesial Pulen Sudah Matang" photo="/images/04_Foto_Sampel/Nasi_spesial_pulen_sudah_matang.JPG" />
+            <PhotoCard
+              title="Nasi Spesial Pulen Sudah Matang"
+              photo="/images/04_Foto_Sampel/Nasi_spesial_pulen_sudah_matang.JPG"
+            />
           </div>
-          <p className="muted">Foto ini merupakan dokumentasi nasi matang, bukan foto butiran beras mentah.</p>
+          <p className="muted">
+            Foto ini merupakan dokumentasi nasi matang, bukan foto butiran beras mentah.
+          </p>
         </Panel>
 
         <Panel title="Parameter Pengamatan Visual">
           <div className="cc-feature-grid">
-            <div className="cc-feature"><strong>Keutuhan Butir</strong><p>Pengamatan butir utuh dan patah.</p></div>
-            <div className="cc-feature"><strong>Warna Beras</strong><p>Pengamatan keseragaman warna.</p></div>
-            <div className="cc-feature"><strong>Keseragaman</strong><p>Pengamatan bentuk dan ukuran butir.</p></div>
-            <div className="cc-feature"><strong>Kondisi Sampel</strong><p>Pengamatan visual kondisi sampel.</p></div>
+            <div className="cc-feature">
+              <strong>Keutuhan Butir</strong>
+              <p>Pengamatan butir utuh dan patah.</p>
+            </div>
+            <div className="cc-feature">
+              <strong>Warna Beras</strong>
+              <p>Pengamatan keseragaman warna.</p>
+            </div>
+            <div className="cc-feature">
+              <strong>Keseragaman</strong>
+              <p>Pengamatan bentuk dan ukuran butir.</p>
+            </div>
+            <div className="cc-feature">
+              <strong>Kondisi Sampel</strong>
+              <p>Pengamatan visual kondisi sampel.</p>
+            </div>
           </div>
         </Panel>
       </>
@@ -1008,38 +1041,111 @@ export default function App() {
   function renderKnowledge() {
     return (
       <>
-        <Panel title="Pengetahuan Lokal Beras" description="Indikator berdasarkan pengalaman dan pengamatan pelaku usaha.">
+        <Panel
+          title="Pengetahuan Lokal Beras"
+          description="Catatan indikator berdasarkan pengalaman dan pengamatan pelaku usaha."
+        >
           <form className="cc-form" onSubmit={addKnowledge}>
             <div className="cc-form-grid">
-              <Field label="Nama Indikator"><input required value={knowledgeForm.indicator} onChange={(e) => setKnowledgeForm({ ...knowledgeForm, indicator: e.target.value })} /></Field>
-              <Field label="Metode Pengamatan">
-                <select value={knowledgeForm.method} onChange={(e) => setKnowledgeForm({ ...knowledgeForm, method: e.target.value })}>
-                  <option>Pengamatan visual</option><option>Pengamatan langsung</option><option>Pengamatan inderawi</option><option>Pemeriksaan kondisi</option><option>Dokumen pendukung</option><option>Uji laboratorium</option>
+              <Field label="Nama Pengamat *">
+                <select
+                  required
+                  value={knowledgeForm.observer}
+                  onChange={(e) =>
+                    setKnowledgeForm({
+                      ...knowledgeForm,
+                      observer: e.target.value,
+                    })
+                  }
+                >
+                  <option value="">Pilih nama pengamat</option>
+                  {MASTER_OBSERVERS.map((name) => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
+                </select>
+              </Field>
+
+              <Field label="Nama Indikator *">
+                <select
+                  required
+                  value={knowledgeForm.indicator}
+                  onChange={(e) =>
+                    setKnowledgeForm({
+                      ...knowledgeForm,
+                      indicator: e.target.value,
+                    })
+                  }
+                >
+                  <option value="">Pilih nama indikator</option>
+                  {MASTER_INDICATORS.map((indicator) => (
+                    <option key={indicator} value={indicator}>{indicator}</option>
+                  ))}
+                </select>
+              </Field>
+
+              <Field label="Metode Pengamatan *">
+                <select
+                  required
+                  value={knowledgeForm.method}
+                  onChange={(e) =>
+                    setKnowledgeForm({
+                      ...knowledgeForm,
+                      method: e.target.value,
+                    })
+                  }
+                >
+                  <option>Pengamatan visual</option>
+                  <option>Pengamatan langsung</option>
+                  <option>Pengamatan inderawi</option>
+                  <option>Pemeriksaan kondisi</option>
+                  <option>Dokumen pendukung</option>
+                  <option>Uji laboratorium</option>
                 </select>
               </Field>
             </div>
-            <Field label="Deskripsi Indikator"><textarea required rows="3" value={knowledgeForm.description} onChange={(e) => setKnowledgeForm({ ...knowledgeForm, description: e.target.value })} /></Field>
-            <button className="cc-primary-button" type="submit">+ Tambah Pengetahuan Lokal</button>
+
+            <Field label="Deskripsi Hasil Pengamatan *">
+              <textarea
+                required
+                rows="3"
+                value={knowledgeForm.description}
+                onChange={(e) =>
+                  setKnowledgeForm({
+                    ...knowledgeForm,
+                    description: e.target.value,
+                  })
+                }
+                placeholder="Tuliskan hasil pengamatan indikator beras..."
+              />
+            </Field>
+
+            <button className="cc-primary-button" type="submit">
+              + Tambah Pengetahuan Lokal
+            </button>
           </form>
         </Panel>
 
-        {editing?.type === 'knowledge' && renderEditForm()}
-
         <Panel title="Daftar Indikator Pengetahuan Lokal">
-          {knowledge.length === 0 ? <Empty /> : (
+          {knowledge.length === 0 ? (
+            <Empty />
+          ) : (
             <div className="cc-table-wrap">
               <table className="cc-table">
-                <thead><tr><th>Indikator</th><th>Deskripsi</th><th>Metode</th><th>Aksi</th></tr></thead>
+                <thead>
+                  <tr>
+                    <th>Nama Pengamat</th>
+                    <th>Indikator</th>
+                    <th>Deskripsi</th>
+                    <th>Metode</th>
+                  </tr>
+                </thead>
                 <tbody>
                   {knowledge.map((item) => (
-                    <tr key={item.id || item.indicator}>
-                      <td><strong>{item.indicator}</strong></td><td>{item.description}</td><td>{item.method}</td>
-                      <td>
-                        <ActionButtons
-                          onEdit={() => editKnowledge(item)}
-                          onDelete={() => deleteKnowledge(item)}
-                        />
-                      </td>
+                    <tr key={item.id || `${item.indicator}-${item.observer || 'lama'}`}>
+                      <td>{item.observer || 'Data sebelumnya'}</td>
+                      <td><strong>{item.indicator}</strong></td>
+                      <td>{item.description}</td>
+                      <td>{item.method}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1058,41 +1164,107 @@ export default function App() {
   function renderCommunity() {
     return (
       <>
-        <Panel title="Verifikasi Komunitas" description="Catat penilaian dari pelaku usaha atau anggota komunitas.">
-          {products.length === 0 ? <Empty>Daftarkan batch produk terlebih dahulu.</Empty> : (
+        <Panel
+          title="Verifikasi Komunitas"
+          description="Catat penilaian dari pelaku usaha atau anggota komunitas."
+        >
+          {products.length === 0 ? (
+            <Empty>Daftarkan batch produk terlebih dahulu.</Empty>
+          ) : (
             <form className="cc-form" onSubmit={addValidation}>
               <Field label="Pilih Produk">
-                <select required value={communityForm.productId} onChange={(e) => setCommunityForm({ ...communityForm, productId: e.target.value })}>
+                <select
+                  required
+                  value={communityForm.productId}
+                  onChange={(e) =>
+                    setCommunityForm({
+                      ...communityForm,
+                      productId: e.target.value,
+                    })
+                  }
+                >
                   <option value="">Pilih batch produk</option>
-                  {products.map((p) => <option key={p.id} value={p.id}>{p.name} — {p.id}</option>)}
+                  {products.map((product) => (
+                    <option key={product.id} value={product.id}>
+                      {product.name} — {product.id}
+                    </option>
+                  ))}
                 </select>
               </Field>
+
               <div className="cc-form-grid">
-                <Field label="Nama Pemeriksa"><input required value={communityForm.validator} onChange={(e) => setCommunityForm({ ...communityForm, validator: e.target.value })} /></Field>
+                <Field label="Nama Pemeriksa">
+                  <select
+                    required
+                    value={communityForm.validator}
+                    onChange={(e) =>
+                      setCommunityForm({
+                        ...communityForm,
+                        validator: e.target.value,
+                      })
+                    }
+                  >
+                    <option value="">Pilih nama pemeriksa</option>
+                    {MASTER_OBSERVERS.map((name) => (
+                      <option key={name} value={name}>{name}</option>
+                    ))}
+                  </select>
+                </Field>
+
                 <Field label="Hasil Penilaian">
-                  <select value={communityForm.result} onChange={(e) => setCommunityForm({ ...communityForm, result: e.target.value })}>
-                    <option>Menunggu pemeriksaan</option><option>Sesuai pengamatan komunitas</option><option>Perlu pemeriksaan lanjutan</option><option>Tidak sesuai pengamatan</option>
+                  <select
+                    value={communityForm.result}
+                    onChange={(e) =>
+                      setCommunityForm({
+                        ...communityForm,
+                        result: e.target.value,
+                      })
+                    }
+                  >
+                    <option>Menunggu pemeriksaan</option>
+                    <option>Sesuai pengamatan komunitas</option>
+                    <option>Perlu pemeriksaan lanjutan</option>
+                    <option>Tidak sesuai pengamatan</option>
                   </select>
                 </Field>
               </div>
-              <Field label="Catatan Pemeriksa"><textarea rows="3" value={communityForm.note} onChange={(e) => setCommunityForm({ ...communityForm, note: e.target.value })} /></Field>
-              <button className="cc-primary-button" type="submit">Simpan Hasil Verifikasi</button>
+
+              <Field label="Catatan Pemeriksa">
+                <textarea
+                  rows="3"
+                  value={communityForm.note}
+                  onChange={(e) =>
+                    setCommunityForm({
+                      ...communityForm,
+                      note: e.target.value,
+                    })
+                  }
+                />
+              </Field>
+
+              <button className="cc-primary-button" type="submit">
+                Simpan Hasil Verifikasi
+              </button>
             </form>
           )}
         </Panel>
 
-        {editing?.type === 'validation' && renderEditForm()}
-
         <Panel title="Riwayat Verifikasi Komunitas">
-          {validations.length === 0 ? <Empty /> : validations.map((v) => (
-            <div className="cc-list-item" key={v.id}>
-              <strong>{v.productName}</strong>
-              <span>{v.result}</span>
-              <p className="muted">ID Batch: {v.productId} · Pemeriksa: {v.validator} · {v.date}</p>
-              <p>{v.note}</p>
-              <ActionButtons onEdit={() => editValidation(v)} onDelete={() => deleteValidation(v)} />
-            </div>
-          ))}
+          {validations.length === 0 ? (
+            <Empty />
+          ) : (
+            validations.map((validation) => (
+              <div className="cc-list-item" key={validation.id}>
+                <strong>{validation.productName}</strong>
+                <span>{validation.result}</span>
+                <p className="muted">
+                  ID Batch: {validation.productId} ·
+                  Pemeriksa: {validation.validator} · {validation.date}
+                </p>
+                <p>{validation.note}</p>
+              </div>
+            ))
+          )}
         </Panel>
       </>
     );
@@ -1104,37 +1276,52 @@ export default function App() {
 
   function renderBlockchain() {
     return (
-      <>
-        <Panel title="Blockchain Registry" description="Pencatatan snapshot data dan pemeriksaan integritas SHA-256.">
-          <div className="cc-notice">
-            Modul ini masih berupa simulasi registry lokal, bukan transaksi blockchain publik. Hash membandingkan data saat ini dengan snapshot dan tidak membuktikan kebenaran informasi awal produk.
-          </div>
-          {products.length === 0 ? <Empty>Belum ada produk.</Empty> : products.map((p) => (
-            <div className="cc-list-item" key={p.id}>
-              <div className="cc-list-row">
-                <div><strong>{p.name}</strong><p className="muted">{p.id}</p></div>
-                <button type="button" className="cc-secondary-button" onClick={() => createBlockchainRecord(p)}>Buat Snapshot SHA-256</button>
-              </div>
-            </div>
-          ))}
-        </Panel>
+      <Panel
+        title="Blockchain Registry"
+        description="Riwayat pencatatan dan pemeriksaan integritas data."
+      >
+        <div className="cc-notice">
+          Registry ini menyimpan riwayat hash untuk pemeriksaan integritas.
+          Catatan yang sudah dibuat hanya dapat dilihat dan diverifikasi,
+          bukan diedit atau dihapus.
+          Saat ini penyimpanan masih lokal di browser, belum blockchain publik.
+        </div>
 
         <Panel title="Riwayat Registry">
-          {blockchain.length === 0 ? <Empty /> : blockchain.map((record) => (
-            <div className="cc-list-item" key={record.id}>
-              <strong>{record.product}</strong>
-              <p className="muted">{record.id} · Batch: {record.productId} · {record.date}</p>
-              <div className="cc-hash">{record.hash}</div>
-              <span className="status">{record.status}</span>
-              <p className="muted">Pemeriksaan: {integrityChecks[record.id] || 'Belum diperiksa'}</p>
-              <button type="button" className="cc-secondary-button" disabled={checkingHash === record.id} onClick={() => verifyIntegrity(record)}>
-                {checkingHash === record.id ? 'Memeriksa...' : 'Periksa Integritas Data'}
-              </button>
-            </div>
-          ))}
-          <div className="cc-notice">Snapshot tidak disediakan untuk diedit atau dihapus agar riwayat integritas tetap terjaga.</div>
+          {blockchain.length === 0 ? (
+            <Empty>Belum ada catatan registry.</Empty>
+          ) : (
+            blockchain.map((record) => (
+              <div className="cc-list-item" key={record.id}>
+                <strong>{record.product}</strong>
+
+                <p className="muted">
+                  {record.id} · Batch: {record.productId} · {record.date}
+                </p>
+
+                <div className="cc-hash">{record.hash}</div>
+
+                <span className="status">{record.status}</span>
+
+                <p className="muted">
+                  Pemeriksaan: {integrityChecks[record.id] || 'Belum diperiksa'}
+                </p>
+
+                <button
+                  type="button"
+                  className="cc-secondary-button"
+                  disabled={checkingHash === record.id}
+                  onClick={() => verifyIntegrity(record)}
+                >
+                  {checkingHash === record.id
+                    ? 'Memeriksa...'
+                    : 'Periksa Integritas Data'}
+                </button>
+              </div>
+            ))
+          )}
         </Panel>
-      </>
+      </Panel>
     );
   }
 
@@ -1145,15 +1332,36 @@ export default function App() {
   function renderQR() {
     return (
       <>
-        <Panel title="QR Verification" description="Cari identitas batch menggunakan ID batch.">
+        <Panel
+          title="QR Verification"
+          description="Cari identitas batch menggunakan ID batch."
+        >
           <div className="cc-form">
             <Field label="Masukkan ID Batch Produk">
-              <input value={consumerCode} onChange={(e) => { setConsumerCode(e.target.value); setConsumerResult(null); }} placeholder="Contoh: CC-..." />
+              <input
+                value={consumerCode}
+                onChange={(e) => {
+                  setConsumerCode(e.target.value);
+                  setConsumerResult(null);
+                }}
+                placeholder="Contoh: CC-..."
+              />
             </Field>
-            <button type="button" className="cc-primary-button" onClick={verifyConsumer}>Periksa Produk</button>
+
+            <button
+              type="button"
+              className="cc-primary-button"
+              onClick={verifyConsumer}
+            >
+              Periksa Produk
+            </button>
           </div>
 
-          {consumerResult === false && <div className="cc-result cc-warning">Produk tidak ditemukan pada data lokal browser ini.</div>}
+          {consumerResult === false && (
+            <div className="cc-result cc-warning">
+              Produk tidak ditemukan pada data lokal browser ini.
+            </div>
+          )}
 
           {consumerResult && consumerResult !== false && (
             <div className="cc-result">
@@ -1167,22 +1375,77 @@ export default function App() {
               <p>Jumlah: {consumerResult.quantity || 'Belum diisi'} kg</p>
               <p>Catatan: {consumerResult.note || 'Belum diisi'}</p>
               <span className="status">Terdaftar dalam prototype</span>
-              {qrCodes[consumerResult.id] && <div style={{ marginTop: 18 }}><p><strong>QR Code Batch</strong></p><img src={qrCodes[consumerResult.id]} alt={`QR ${consumerResult.id}`} style={{ width: 180, maxWidth: '100%', background: '#fff', padding: 8, borderRadius: 8 }} /></div>}
+
+              {qrCodes[consumerResult.id] && (
+                <div style={{ marginTop: 18 }}>
+                  <p><strong>QR Code Batch</strong></p>
+                  <img
+                    src={qrCodes[consumerResult.id]}
+                    alt={`QR ${consumerResult.id}`}
+                    style={{
+                      width: 180,
+                      maxWidth: '100%',
+                      background: '#fff',
+                      padding: 8,
+                      borderRadius: 8,
+                    }}
+                  />
+                </div>
+              )}
             </div>
           )}
         </Panel>
 
         <Panel title="Daftar QR Code Produk">
-          {products.length === 0 ? <Empty /> : products.map((p) => (
-            <div className="cc-list-item" key={p.id}>
-              <div className="cc-list-row">
-                <div><strong>{p.name}</strong><p className="muted">{p.id}</p></div>
-                <button type="button" className="cc-secondary-button" onClick={() => { setConsumerCode(p.id); setConsumerResult(p); }}>Lihat Data</button>
+          {products.length === 0 ? (
+            <Empty />
+          ) : (
+            products.map((product) => (
+              <div className="cc-list-item" key={product.id}>
+                <div className="cc-list-row">
+                  <div>
+                    <strong>{product.name}</strong>
+                    <p className="muted">{product.id}</p>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="cc-secondary-button"
+                    onClick={() => {
+                      setConsumerCode(product.id);
+                      setConsumerResult(product);
+                    }}
+                  >
+                    Lihat Data
+                  </button>
+                </div>
+
+                {qrCodes[product.id] ? (
+                  <img
+                    src={qrCodes[product.id]}
+                    alt={`QR ${product.name}`}
+                    style={{
+                      width: 160,
+                      maxWidth: '100%',
+                      marginTop: 12,
+                      padding: 7,
+                      background: '#fff',
+                      border: '1px solid #E2E8F0',
+                      borderRadius: 8,
+                    }}
+                  />
+                ) : (
+                  <p className="muted">QR Code sedang dibuat...</p>
+                )}
               </div>
-              {qrCodes[p.id] ? <img src={qrCodes[p.id]} alt={`QR ${p.name}`} style={{ width: 160, maxWidth: '100%', marginTop: 12, padding: 7, background: '#fff', border: '1px solid #E2E8F0', borderRadius: 8 }} /> : <p className="muted">QR Code sedang dibuat...</p>}
-            </div>
-          ))}
-          <div className="cc-notice">QR Code lokal menggunakan URL aplikasi dan ID batch. Agar dapat diverifikasi lintas perangkat, aplikasi memerlukan database online dan deployment.</div>
+            ))
+          )}
+
+          <div className="cc-notice">
+            QR Code lokal menggunakan URL aplikasi dan ID batch.
+            Agar dapat diverifikasi lintas perangkat, aplikasi memerlukan
+            database online dan deployment.
+          </div>
         </Panel>
       </>
     );
@@ -1195,35 +1458,63 @@ export default function App() {
   function renderDocuments() {
     return (
       <>
-        <Panel title="Dokumentasi Penelitian" description="Catat daftar bukti wawancara, foto, dan sampel penelitian.">
+        <Panel
+          title="Dokumentasi Penelitian"
+          description="Catat daftar bukti wawancara, foto, dan sampel penelitian."
+        >
           <form className="cc-form" onSubmit={addDocument}>
-            <Field label="Nama Dokumentasi"><input required value={documentTitle} onChange={(e) => setDocumentTitle(e.target.value)} /></Field>
+            <Field label="Nama Dokumentasi">
+              <input
+                required
+                value={documentTitle}
+                onChange={(e) => setDocumentTitle(e.target.value)}
+              />
+            </Field>
+
             <Field label="Jenis Dokumentasi">
-              <select value={documentType} onChange={(e) => setDocumentType(e.target.value)}>
-                <option>Foto wawancara</option><option>Foto toko</option><option>Foto sampel beras</option><option>Catatan penelitian</option><option>Dokumen pendukung</option>
+              <select
+                value={documentType}
+                onChange={(e) => setDocumentType(e.target.value)}
+              >
+                <option>Foto wawancara</option>
+                <option>Foto toko</option>
+                <option>Foto sampel beras</option>
+                <option>Catatan penelitian</option>
+                <option>Dokumen pendukung</option>
               </select>
             </Field>
-            <button className="cc-primary-button" type="submit">+ Tambah Dokumentasi</button>
+
+            <button className="cc-primary-button" type="submit">
+              + Tambah Dokumentasi
+            </button>
           </form>
         </Panel>
 
-        {editing?.type === 'document' && renderEditForm()}
-
         <Panel title="Bukti Wawancara">
           <div className="rice-grid">
-            <PhotoCard title="Foto Bukti Wawancara" photo="/images/03_Foto_Wawancara/Foto_bukti_wawancara.jpg" />
+            <PhotoCard
+              title="Foto Bukti Wawancara"
+              photo="/images/03_Foto_Wawancara/Foto_bukti_wawancara.jpg"
+            />
           </div>
         </Panel>
 
         <Panel title="Daftar Dokumentasi">
-          {documents.length === 0 ? <Empty /> : documents.map((doc) => (
-            <div className="cc-list-item" key={doc.id}>
-              <strong>{doc.title}</strong>
-              <p className="muted">{doc.type} · {doc.date}</p>
-              <ActionButtons onEdit={() => editDocument(doc)} onDelete={() => deleteDocument(doc)} />
-            </div>
-          ))}
-          <div className="cc-notice">Modul ini mencatat daftar dokumentasi. File foto tetap dibaca dari folder public/images.</div>
+          {documents.length === 0 ? (
+            <Empty />
+          ) : (
+            documents.map((doc) => (
+              <div className="cc-list-item" key={doc.id}>
+                <strong>{doc.title}</strong>
+                <p className="muted">{doc.type} · {doc.date}</p>
+              </div>
+            ))
+          )}
+
+          <div className="cc-notice">
+            Modul ini mencatat daftar dokumentasi. File foto tetap dibaca
+            dari folder public/images.
+          </div>
         </Panel>
       </>
     );
@@ -1236,35 +1527,102 @@ export default function App() {
   function renderBusinesses() {
     return (
       <>
-        <Panel title="Data Produsen / UMKM" description="Catat pemasok, pabrik, produsen, atau pelaku usaha terkait.">
+        <Panel
+          title="Data Produsen / UMKM"
+          description="Catat pemasok, pabrik, produsen, atau pelaku usaha terkait."
+        >
           <form className="cc-form" onSubmit={addBusiness}>
             <div className="cc-form-grid">
-              <Field label="Nama Usaha"><input required value={businessForm.name} onChange={(e) => setBusinessForm({ ...businessForm, name: e.target.value })} /></Field>
-              <Field label="Jenis Pelaku Usaha">
-                <select value={businessForm.type} onChange={(e) => setBusinessForm({ ...businessForm, type: e.target.value })}>
-                  <option>Produsen</option><option>Pabrik Penggilingan</option><option>Pemasok</option><option>Agen / Pedagang Beras</option><option>UMKM</option>
+              <Field label="Nama Usaha">
+                <select
+                  required
+                  value={businessForm.name}
+                  onChange={(e) => {
+                    const name = e.target.value;
+                    setBusinessForm({
+                      ...businessForm,
+                      name,
+                      address: name === 'Agen Beras Dua Saudara' ? AGEN_ADDRESS : '',
+                    });
+                  }}
+                >
+                  <option value="">Pilih nama usaha</option>
+                  {MASTER_BUSINESSES.map((name) => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
                 </select>
               </Field>
-              <Field label="Alamat"><input value={businessForm.address} onChange={(e) => setBusinessForm({ ...businessForm, address: e.target.value })} /></Field>
-              <Field label="Kontak"><input value={businessForm.contact} onChange={(e) => setBusinessForm({ ...businessForm, contact: e.target.value })} /></Field>
+
+              <Field label="Jenis Pelaku Usaha">
+                <select
+                  value={businessForm.type}
+                  onChange={(e) =>
+                    setBusinessForm({ ...businessForm, type: e.target.value })
+                  }
+                >
+                  <option>Produsen</option>
+                  <option>Pabrik Penggilingan</option>
+                  <option>Pemasok</option>
+                  <option>Agen / Pedagang Beras</option>
+                  <option>UMKM</option>
+                </select>
+              </Field>
+
+              <Field label="Alamat">
+                <input
+                  value={businessForm.address}
+                  readOnly={businessForm.name === 'Agen Beras Dua Saudara'}
+                  placeholder="Alamat hanya tersedia untuk Agen Beras Dua Saudara"
+                  onChange={(e) =>
+                    setBusinessForm({ ...businessForm, address: e.target.value })
+                  }
+                />
+              </Field>
+
+              <Field label="Kontak">
+                <input
+                  value={businessForm.contact}
+                  onChange={(e) =>
+                    setBusinessForm({ ...businessForm, contact: e.target.value })
+                  }
+                />
+              </Field>
             </div>
-            <button className="cc-primary-button" type="submit">+ Tambah Data Usaha</button>
+
+            <button className="cc-primary-button" type="submit">
+              + Tambah Data Usaha
+            </button>
           </form>
         </Panel>
 
-        {editing?.type === 'business' && renderEditForm()}
-
         <Panel title="Daftar Pelaku Usaha">
-          {businesses.length === 0 ? <Empty /> : businesses.map((b) => (
-            <div className="cc-list-item" key={b.id || b.name}>
-              <strong>{b.name}</strong>
-              <span className="status">{b.type}</span>
-              <p className="muted">{b.address}</p>
-              {b.name === 'Agen Beras Dua Saudara' && <p><a href="https://www.google.com/maps/search/?api=1&query=AGEN+BERAS+DUA+SAUDARA+Jl.+Dempel+Kidul+Raya+No.35+Tlogosari+Kulon+Semarang" target="_blank" rel="noopener noreferrer">Lihat lokasi di Google Maps</a></p>}
-              <p className="muted">Kontak: {b.contact || 'Belum diisi'}</p>
-              <ActionButtons onEdit={() => editBusiness(b)} onDelete={() => deleteBusiness(b)} />
-            </div>
-          ))}
+          {businesses.length === 0 ? (
+            <Empty />
+          ) : (
+            businesses.map((business) => (
+              <div className="cc-list-item" key={business.id || business.name}>
+                <strong>{business.name}</strong>
+                <span className="status">{business.type}</span>
+                <p className="muted">{business.address}</p>
+
+                {business.name === 'Agen Beras Dua Saudara' && (
+                  <p>
+                    <a
+                      href="https://www.google.com/maps/search/?api=1&query=AGEN+BERAS+DUA+SAUDARA+Jl.+Dempel+Kidul+Raya+No.35+Tlogosari+Kulon+Semarang"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Lihat lokasi di Google Maps
+                    </a>
+                  </p>
+                )}
+
+                <p className="muted">
+                  Kontak: {business.contact || 'Belum diisi'}
+                </p>
+              </div>
+            ))
+          )}
         </Panel>
       </>
     );
@@ -1277,15 +1635,36 @@ export default function App() {
   function renderConsumer() {
     return (
       <>
-        <Panel title="Konsumen / Verifikator" description="Periksa informasi produk menggunakan kode batch.">
+        <Panel
+          title="Konsumen / Verifikator"
+          description="Periksa informasi produk menggunakan kode batch."
+        >
           <div className="cc-form">
             <Field label="Masukkan Kode Batch Produk">
-              <input value={consumerCode} onChange={(e) => { setConsumerCode(e.target.value); setConsumerResult(null); }} placeholder="Masukkan ID batch produk" />
+              <input
+                value={consumerCode}
+                onChange={(e) => {
+                  setConsumerCode(e.target.value);
+                  setConsumerResult(null);
+                }}
+                placeholder="Masukkan ID batch produk"
+              />
             </Field>
-            <button type="button" className="cc-primary-button" onClick={verifyConsumer}>Verifikasi Produk</button>
+
+            <button
+              type="button"
+              className="cc-primary-button"
+              onClick={verifyConsumer}
+            >
+              Verifikasi Produk
+            </button>
           </div>
 
-          {consumerResult === false && <div className="cc-result cc-warning">Data produk tidak ditemukan. Periksa kembali kode batch.</div>}
+          {consumerResult === false && (
+            <div className="cc-result cc-warning">
+              Data produk tidak ditemukan. Periksa kembali kode batch.
+            </div>
+          )}
 
           {consumerResult && consumerResult !== false && (
             <div className="cc-result">
@@ -1294,17 +1673,31 @@ export default function App() {
               <p>Asal: {consumerResult.origin || 'Belum tersedia'}</p>
               <p>Pemasok: {consumerResult.supplier || 'Belum tersedia'}</p>
               <p>Status registrasi: {consumerResult.status}</p>
-              <p className="muted">Informasi berasal dari data yang dimasukkan ke prototype.</p>
+              <p className="muted">
+                Informasi berasal dari data yang dimasukkan ke prototype.
+              </p>
             </div>
           )}
         </Panel>
 
         <Panel title="Panduan Konsumen">
           <div className="cc-feature-grid">
-            <div className="cc-feature">1. <strong>Periksa kode batch</strong><p>Gunakan kode yang diberikan penjual.</p></div>
-            <div className="cc-feature">2. <strong>Lihat informasi produk</strong><p>Periksa data yang tercatat.</p></div>
-            <div className="cc-feature">3. <strong>Perhatikan status</strong><p>Bedakan data terdaftar dan hasil verifikasi.</p></div>
-            <div className="cc-feature">4. <strong>Laporkan ketidaksesuaian</strong><p>Hubungi pihak penjual jika ada perbedaan.</p></div>
+            <div className="cc-feature">
+              1. <strong>Periksa kode batch</strong>
+              <p>Gunakan kode yang diberikan penjual.</p>
+            </div>
+            <div className="cc-feature">
+              2. <strong>Lihat informasi produk</strong>
+              <p>Periksa data yang tercatat.</p>
+            </div>
+            <div className="cc-feature">
+              3. <strong>Perhatikan status</strong>
+              <p>Bedakan data terdaftar dan hasil verifikasi.</p>
+            </div>
+            <div className="cc-feature">
+              4. <strong>Laporkan ketidaksesuaian</strong>
+              <p>Hubungi pihak penjual jika ada perbedaan.</p>
+            </div>
           </div>
         </Panel>
       </>
@@ -1317,17 +1710,28 @@ export default function App() {
 
   function renderContent() {
     switch (activeMenu) {
-      case 'Dashboard': return renderDashboard();
-      case 'Registrasi Produk': return renderRegistration();
-      case 'AI Verification': return renderAI();
-      case 'Pengetahuan Lokal': return renderKnowledge();
-      case 'Verifikasi Komunitas': return renderCommunity();
-      case 'Blockchain Registry': return renderBlockchain();
-      case 'QR Verification': return renderQR();
-      case 'Dokumentasi Penelitian': return renderDocuments();
-      case 'Produsen / UMKM': return renderBusinesses();
-      case 'Konsumen / Verifikator': return renderConsumer();
-      default: return renderDashboard();
+      case 'Dashboard':
+        return renderDashboard();
+      case 'Registrasi Produk':
+        return renderRegistration();
+      case 'AI Verification':
+        return renderAI();
+      case 'Pengetahuan Lokal':
+        return renderKnowledge();
+      case 'Verifikasi Komunitas':
+        return renderCommunity();
+      case 'Blockchain Registry':
+        return renderBlockchain();
+      case 'QR Verification':
+        return renderQR();
+      case 'Dokumentasi Penelitian':
+        return renderDocuments();
+      case 'Produsen / UMKM':
+        return renderBusinesses();
+      case 'Konsumen / Verifikator':
+        return renderConsumer();
+      default:
+        return renderDashboard();
     }
   }
 
@@ -1335,15 +1739,19 @@ export default function App() {
     <div className="app">
       <aside className="sidebar">
         <div className="brand">🌾 CertiChain Local</div>
-        <div className="brand-subtitle">Sistem Verifikasi Produk Beras Lokal</div>
+        <div className="brand-subtitle">
+          Sistem Verifikasi Produk Beras Lokal
+        </div>
+
         <nav>
           <div className="menu-label">MENU UTAMA</div>
+
           {menus.map((item) => (
             <button
               key={item}
               type="button"
               className={`menu-item ${activeMenu === item ? 'active' : ''}`}
-              onClick={() => { setActiveMenu(item); setEditing(null); }}
+              onClick={() => setActiveMenu(item)}
             >
               {item}
             </button>
@@ -1359,7 +1767,9 @@ export default function App() {
         <header className="topbar">
           <div>
             <h1 className="page-title">{activeMenu}</h1>
-            <div className="muted">Platform verifikasi produk beras lokal</div>
+            <div className="muted">
+              Platform verifikasi produk beras lokal
+            </div>
           </div>
           <div className="profile">Admin</div>
         </header>

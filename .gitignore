@@ -5,3 +5,12 @@ dist/
 .env.*
 !.env.example
 .DS_Store
+.vercel
+.env*
+
+Akun Admin berhasil dibuat..txt
+backup-sebelum-revisi/
+pasang-phantom.ps1
+src/App.jsx.backup-before-phantom
+
+scripts/create-admin.js

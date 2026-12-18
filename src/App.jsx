@@ -1,6 +1,14 @@
 ﻿
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
+import {
+  Connection,
+  PublicKey,
+  SystemProgram,
+  Transaction,
+  LAMPORTS_PER_SOL,
+  clusterApiUrl,
+} from '@solana/web3.js';
 
 // ==========================================
 // DATA AWAL
@@ -92,6 +100,20 @@ const AGEN_ADDRESS = 'Jl. Dempel Kidul Raya No. 35, Semarang';
 
 const formatPrice = (value) =>
   'Rp' + Number(value || 0).toLocaleString('id-ID');
+
+const SOLANA_NETWORK = 'devnet';
+const SOLANA_RPC = clusterApiUrl(SOLANA_NETWORK);
+const PAYMENT_RECEIVER = '8HiMAGtfttoU6rVEALpzWEGo27XMABrKahkL9jfXnXaa';
+const PAYMENT_AMOUNT_SOL = 0.01;
+
+function getPhantomProvider() {
+  if (typeof window === 'undefined') return null;
+
+  const provider = window.phantom?.solana ||
+    (window.solana?.isPhantom ? window.solana : null);
+
+  return provider?.isPhantom ? provider : null;
+}
 
 function makeId(prefix = 'CC') {
   return `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
@@ -285,6 +307,20 @@ export default function App() {
   const [qrCodes, setQrCodes] = useState({});
   const [integrityChecks, setIntegrityChecks] = useState({});
   const [checkingHash, setCheckingHash] = useState('');
+
+  const [walletAddress, setWalletAddress] = useState('');
+  const [walletConnecting, setWalletConnecting] = useState(false);
+  const [walletStatus, setWalletStatus] = useState('Belum terhubung');
+
+  const [paymentSending, setPaymentSending] = useState(false);
+  const [paymentStatus, setPaymentStatus] = useState('');
+  const [paymentError, setPaymentError] = useState('');
+  const [paymentSignature, setPaymentSignature] = useState('');
+
+  const [payments, setPayments] = usePersistentState(
+    'certichain-solana-payments',
+    []
+  );
 
   // QR Code otomatis untuk setiap batch.
   useEffect(() => {
@@ -659,6 +695,174 @@ export default function App() {
       window.alert(error.message || 'Gagal memeriksa integritas.');
     } finally {
       setCheckingHash('');
+    }
+  }
+
+  // ==========================================
+  // PHANTOM WALLET
+  // ==========================================
+
+  useEffect(() => {
+    const provider = getPhantomProvider();
+
+    if (!provider) {
+      setWalletStatus('Phantom belum terdeteksi');
+      return;
+    }
+
+    const handleConnect = (publicKey) => {
+      const address = publicKey?.toString?.() || '';
+      setWalletAddress(address);
+      setWalletStatus(address ? 'Wallet terhubung' : 'Belum terhubung');
+    };
+
+    const handleDisconnect = () => {
+      setWalletAddress('');
+      setWalletStatus('Wallet terputus');
+    };
+
+    const handleAccountChanged = (publicKey) => {
+      if (publicKey) handleConnect(publicKey);
+      else handleDisconnect();
+    };
+
+    provider.on('connect', handleConnect);
+    provider.on('disconnect', handleDisconnect);
+    provider.on('accountChanged', handleAccountChanged);
+
+    if (provider.isConnected && provider.publicKey) {
+      handleConnect(provider.publicKey);
+    }
+
+    return () => {
+      provider.removeListener?.('connect', handleConnect);
+      provider.removeListener?.('disconnect', handleDisconnect);
+      provider.removeListener?.('accountChanged', handleAccountChanged);
+    };
+  }, []);
+
+  async function connectPhantom() {
+    const provider = getPhantomProvider();
+
+    if (!provider) {
+      setWalletStatus('Phantom belum terpasang');
+      window.alert('Phantom Wallet tidak ditemukan. Silakan pasang ekstensi Phantom.');
+      return;
+    }
+
+    try {
+      setWalletConnecting(true);
+      const response = await provider.connect();
+      const address = response.publicKey.toString();
+
+      setWalletAddress(address);
+      setWalletStatus('Wallet terhubung');
+      setPaymentError('');
+    } catch (error) {
+      console.error(error);
+      setWalletStatus('Gagal menghubungkan wallet');
+    } finally {
+      setWalletConnecting(false);
+    }
+  }
+
+  async function disconnectPhantom() {
+    const provider = getPhantomProvider();
+    if (!provider) return;
+
+    try {
+      await provider.disconnect();
+      setWalletAddress('');
+      setWalletStatus('Wallet terputus');
+    } catch (error) {
+      console.error(error);
+    }
+  }
+
+  function shortenWallet(address) {
+    if (!address) return '';
+    return address.slice(0, 4) + '...' + address.slice(-4);
+  }
+
+  async function payWithPhantom() {
+    const provider = getPhantomProvider();
+
+    if (!provider) {
+      setPaymentError('Phantom Wallet belum terpasang.');
+      return;
+    }
+
+    if (!walletAddress || !provider.isConnected) {
+      setPaymentError('Hubungkan Phantom Wallet terlebih dahulu.');
+      return;
+    }
+
+    try {
+      setPaymentSending(true);
+      setPaymentStatus('Menyiapkan transaksi Devnet...');
+      setPaymentError('');
+      setPaymentSignature('');
+
+      const sender = new PublicKey(walletAddress);
+      const receiver = new PublicKey(PAYMENT_RECEIVER);
+      const connection = new Connection(SOLANA_RPC, 'confirmed');
+
+      const { blockhash, lastValidBlockHeight } =
+        await connection.getLatestBlockhash('confirmed');
+
+      const transaction = new Transaction({
+        feePayer: sender,
+        recentBlockhash: blockhash,
+      }).add(
+        SystemProgram.transfer({
+          fromPubkey: sender,
+          toPubkey: receiver,
+          lamports: Math.round(PAYMENT_AMOUNT_SOL * LAMPORTS_PER_SOL),
+        })
+      );
+
+      setPaymentStatus('Menunggu persetujuan Phantom...');
+
+      const response = await provider.signAndSendTransaction(transaction);
+      const signature = typeof response === 'string'
+        ? response
+        : response?.signature;
+
+      if (!signature) {
+        throw new Error('Signature transaksi tidak ditemukan.');
+      }
+
+      setPaymentSignature(signature);
+      setPaymentStatus('Menunggu konfirmasi Solana...');
+
+      const confirmation = await connection.confirmTransaction(
+        { signature, blockhash, lastValidBlockHeight },
+        'confirmed'
+      );
+
+      if (confirmation.value.err) {
+        throw new Error('Transaksi gagal dikonfirmasi.');
+      }
+
+      const record = {
+        id: makeId('SOL'),
+        wallet: walletAddress,
+        receiver: PAYMENT_RECEIVER,
+        amount: PAYMENT_AMOUNT_SOL,
+        network: SOLANA_NETWORK,
+        signature,
+        date: new Date().toLocaleString('id-ID'),
+        status: 'Berhasil',
+      };
+
+      setPayments((current) => [record, ...current]);
+      setPaymentStatus('Pembayaran berhasil dikonfirmasi!');
+    } catch (error) {
+      console.error('Solana payment error:', error);
+      setPaymentError(error?.message || 'Pembayaran gagal.');
+      setPaymentStatus('');
+    } finally {
+      setPaymentSending(false);
     }
   }
 
@@ -1680,6 +1884,105 @@ export default function App() {
           )}
         </Panel>
 
+        <Panel
+          title="Pembayaran Solana"
+          description="Pembayaran melalui Phantom Wallet di Solana Devnet."
+        >
+          <div className="cc-notice">
+            <strong>Jaringan: Solana Devnet</strong>
+            <p>
+              Pembayaran prototype sebesar {PAYMENT_AMOUNT_SOL} SOL.
+              Token Devnet tidak memiliki nilai uang sungguhan.
+            </p>
+          </div>
+
+          <div className="cc-list-item">
+            <strong>Status Wallet</strong>
+            <p>{walletStatus}</p>
+
+            {walletAddress && (
+              <p className="cc-hash">{walletAddress}</p>
+            )}
+
+            {!walletAddress && (
+              <button
+                type="button"
+                className="cc-primary-button"
+                onClick={connectPhantom}
+                disabled={walletConnecting}
+              >
+                {walletConnecting ? 'Menghubungkan...' : 'Hubungkan Phantom Wallet'}
+              </button>
+            )}
+          </div>
+
+          <div className="cc-list-item">
+            <strong>Detail Pembayaran</strong>
+            <p>Jumlah: {PAYMENT_AMOUNT_SOL} SOL</p>
+            <p>Jaringan: Solana Devnet</p>
+            <p>Alamat penerima:</p>
+            <div className="cc-hash">{PAYMENT_RECEIVER}</div>
+
+            <button
+              type="button"
+              className="cc-primary-button"
+              onClick={payWithPhantom}
+              disabled={!walletAddress || paymentSending}
+            >
+              {paymentSending
+                ? 'Memproses Pembayaran...'
+                : `Bayar ${PAYMENT_AMOUNT_SOL} SOL`}
+            </button>
+
+            {paymentStatus && (
+              <div className="cc-result">{paymentStatus}</div>
+            )}
+
+            {paymentError && (
+              <div className="cc-result cc-warning">{paymentError}</div>
+            )}
+
+            {paymentSignature && (
+              <div style={{ marginTop: 12 }}>
+                <strong>Transaction Signature</strong>
+                <div className="cc-hash">{paymentSignature}</div>
+                <a
+                  href={`https://explorer.solana.com/tx/${paymentSignature}?cluster=devnet`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Lihat transaksi di Solana Explorer
+                </a>
+              </div>
+            )}
+          </div>
+        </Panel>
+
+        <Panel title="Riwayat Pembayaran Solana">
+          {payments.length === 0 ? (
+            <Empty>Belum ada transaksi pembayaran.</Empty>
+          ) : (
+            payments.map((payment) => (
+              <div className="cc-list-item" key={payment.id}>
+                <strong>{payment.amount} SOL</strong>
+                <span className="status">{payment.status}</span>
+                <p className="muted">
+                  {payment.date} · {payment.network}
+                </p>
+                <p>Wallet: {shortenWallet(payment.wallet)}</p>
+                <div className="cc-hash">{payment.signature}</div>
+                <a
+                  href={`https://explorer.solana.com/tx/${payment.signature}?cluster=devnet`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Lihat transaksi
+                </a>
+              </div>
+            ))
+          )}
+        </Panel>
+
         <Panel title="Panduan Konsumen">
           <div className="cc-feature-grid">
             <div className="cc-feature">
@@ -1771,7 +2074,37 @@ export default function App() {
               Platform verifikasi produk beras lokal
             </div>
           </div>
-          <div className="profile">Admin</div>
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            flexWrap: 'wrap',
+          }}>
+            {walletAddress ? (
+              <>
+                <span className="muted">
+                  {shortenWallet(walletAddress)}
+                </span>
+                <button
+                  type="button"
+                  className="cc-secondary-button"
+                  onClick={disconnectPhantom}
+                >
+                  Disconnect
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="cc-primary-button"
+                onClick={connectPhantom}
+                disabled={walletConnecting}
+              >
+                {walletConnecting ? 'Menghubungkan...' : 'Connect Phantom'}
+              </button>
+            )}
+            <div className="profile">Admin</div>
+          </div>
         </header>
 
         {renderContent()}
@@ -1783,3 +2116,5 @@ export default function App() {
     </div>
   );
 }
+
+

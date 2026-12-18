@@ -88,7 +88,15 @@ Oleh karena itu, CertiChain Local dikembangkan sebagai prototype sistem untuk me
 - AI Simulation
 - Blockchain Simulation
 
-## ⚙️ Cara Menjalankan Aplikasi
+## 🌐 Demo Aplikasi
+
+CertiChain Local sudah di-deploy menggunakan Vercel dan dapat diakses melalui tautan berikut:
+
+**Live Demo:** https://certichain-local-dev.vercel.app
+
+Pengguna dapat mengakses aplikasi secara langsung melalui browser tanpa perlu melakukan instalasi.
+
+## ⚙️ Cara Menjalankan Aplikasi Secara Lokal
 
 ### Persyaratan
 
@@ -102,3 +110,17 @@ Oleh karena itu, CertiChain Local dikembangkan sebagai prototype sistem untuk me
 
    ```bash
    git clone https://github.com/esterputri008-sys/certichain-local.git
+
+
+2. Masuk ke direktori proyek:
+   cd certichain-local
+3. Instal dependensi:
+   npm install
+4. Jalankan development server:
+   npm run dev
+5. Buka alamat berikut melalui browser:
+   http://localhost:5173
+🚀 Deployment
+Aplikasi di-deploy menggunakan Vercel sehingga dapat diakses secara online.
+
+Tautan Deployment: https://certichain-local-dev.vercel.app
